@@ -27156,6 +27156,54 @@ async function getContributionCalendar(gql, login, from, to) {
 }
 
 /**
+ * True when the current streak runs all the way back to the oldest day
+ * loaded, meaning older calendar data could extend it.
+ */
+function streakReachesCalendarStart(calendar) {
+  const dates = [...calendar.keys()].sort();
+  let lastActive = -1;
+  for (let i = dates.length - 1; i >= 0; i--) {
+    if (calendar.get(dates[i]) > 0) {
+      lastActive = i;
+      break;
+    }
+  }
+  if (lastActive < 0) return false;
+  for (let i = lastActive; i >= 0; i--) {
+    if (!(calendar.get(dates[i]) > 0)) return false;
+  }
+  return true;
+}
+
+/**
+ * contributionsCollection only spans one year per query, so a streak longer
+ * than a year would be cut off at ~365 days. While the streak still reaches
+ * the oldest loaded day, fetch the year before it and merge it in.
+ */
+async function extendCalendarForStreak(gql, login, calendar, { stopAt, maxYears = 30 } = {}) {
+  for (let i = 0; i < maxYears && streakReachesCalendarStart(calendar); i++) {
+    const earliest = [...calendar.keys()].sort()[0];
+    const to = new Date(`${earliest}T00:00:00Z`);
+    to.setUTCMilliseconds(-1);
+    if (stopAt && to < stopAt) break;
+    const from = new Date(to);
+    from.setUTCFullYear(from.getUTCFullYear() - 1);
+    from.setUTCMilliseconds(from.getUTCMilliseconds() + 1);
+
+    const older = await getContributionCalendar(gql, login, from, to);
+    let added = 0;
+    for (const [date, count] of older) {
+      if (!calendar.has(date)) {
+        calendar.set(date, count);
+        added++;
+      }
+    }
+    if (added === 0) break;
+  }
+  return calendar;
+}
+
+/**
  * Merge PR stats with commit stats, avoiding double-counting.
  * For each date, take the maximum of commit-based and PR-based totals.
  */
@@ -27241,6 +27289,13 @@ async function fetchAllCommitData(token, username, days) {
 
   // Fetch contribution calendar (for accurate streak counting)
   const calendar = await getContributionCalendar(gql, login, yearAgo, now);
+  const { user: account } = await gql(
+    `query($login: String!) { user(login: $login) { createdAt } }`,
+    { login }
+  );
+  await extendCalendarForStreak(gql, login, calendar, {
+    stopAt: account && account.createdAt ? new Date(account.createdAt) : undefined,
+  });
   console.log(`Contribution calendar: ${calendar.size} days loaded`);
 
   const contributed = await getContributedRepos(gql, login, fetchSince, now);
@@ -27280,7 +27335,7 @@ async function fetchAllCommitData(token, username, days) {
   return { login, commits: mergedData, since, now, yearAgo, calendar };
 }
 
-module.exports = { fetchAllCommitData };
+module.exports = { fetchAllCommitData, extendCalendarForStreak, streakReachesCalendarStart };
 
 
 /***/ }),
