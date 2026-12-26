@@ -18,7 +18,7 @@ inputs:
     required: false
     default: 'dark'
   period:
-    description: 'Number of days to chart (e.g. 30, 90, 365)'
+    description: 'Number of days to chart (e.g. 30, 90, 365, 730)'
     required: false
     default: '30'
   output_path:
@@ -37,6 +37,10 @@ inputs:
     description: 'Comma-separated image families to generate: code, commits, all'
     required: false
     default: 'code'
+  timezone:
+    description: 'IANA time zone used to decide which day a commit belongs to (e.g. America/New_York). Defaults to UTC.'
+    required: false
+    default: 'UTC'
   animations:
     description: 'Enable CSS entrance animations in the SVG'
     required: false
@@ -47,5 +51,5 @@ outputs:
     description: 'Path to the generated SVG file (or directory when all_themes is true)'
 
 runs:
-  using: 'node20'
+  using: 'node24'
   main: 'dist/index.js'

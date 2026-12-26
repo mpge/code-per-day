@@ -6,7 +6,7 @@ const core = require("@actions/core");
 const fs = require("fs");
 const path = require("path");
 const { fetchAllCommitData } = require("./github");
-const { processData } = require("./aggregator");
+const { processData, assertValidTimeZone } = require("./aggregator");
 const { generateSVG } = require("./svg/generator");
 const { getTheme, getAllThemeNames } = require("./svg/themes");
 
@@ -48,16 +48,31 @@ async function run() {
     const chartType = core.getInput("chart_type") || "bars";
     const animate = core.getInput("animations") !== "false";
     const imageTypes = parseImageTypes(core.getInput("image_types") || "code");
+    const timeZone = core.getInput("timezone") || "UTC";
+    assertValidTimeZone(timeZone);
+    if (!Number.isInteger(period) || period < 1) {
+      throw new Error(`period must be a whole number of days, got "${core.getInput("period")}"`);
+    }
 
     // Fetch data from GitHub
-    const { login, commits, since, now, yearAgo, calendar } = await fetchAllCommitData(
+    const { login, commits, since, now, yearAgo, calendar, warnings } = await fetchAllCommitData(
       token,
       username || undefined,
-      period
+      period,
+      { timeZone }
     );
 
+    if (warnings.skippedRepos.length > 0) {
+      core.warning(
+        `Skipped ${warnings.skippedRepos.length} repo(s) after repeated GitHub API errors, so their commits are missing from this run: ${warnings.skippedRepos.join(", ")}`
+      );
+    }
+    if (warnings.prSearchFailed) {
+      core.warning("Part of the merged pull request search failed after retries, so some squash-merged work may be missing from this run.");
+    }
+
     // Process into chart data
-    const { chartData, stats } = processData(commits, since, now, yearAgo, calendar);
+    const { chartData, stats } = processData(commits, since, now, yearAgo, calendar, timeZone);
 
     console.log(`\nStats for @${login}:`);
     console.log(`  Today:    +${stats.today.additions} / -${stats.today.deletions}`);

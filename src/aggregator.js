@@ -2,21 +2,57 @@
 // Author: MPGE (https://github.com/mpge)
 // Licensed under MIT
 
+const dayFormatters = new Map();
+
+function dayFormatter(timeZone) {
+  if (!dayFormatters.has(timeZone)) {
+    // en-CA formats dates as YYYY-MM-DD
+    dayFormatters.set(
+      timeZone,
+      new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+    );
+  }
+  return dayFormatters.get(timeZone);
+}
+
 /**
- * Convert a Date to YYYY-MM-DD string.
+ * Throw a clear error for a time zone name Intl does not know.
  */
-function toDateKey(d) {
+function assertValidTimeZone(timeZone) {
+  try {
+    dayFormatter(timeZone);
+  } catch {
+    throw new Error(`Unknown time zone "${timeZone}". Use an IANA name such as America/New_York or Europe/London.`);
+  }
+}
+
+/**
+ * Convert a Date to a YYYY-MM-DD string for the calendar day it falls on in
+ * `timeZone` (UTC by default).
+ */
+function toDateKey(d, timeZone = "UTC") {
+  if (timeZone === "UTC") return d.toISOString().slice(0, 10);
+  return dayFormatter(timeZone).format(d);
+}
+
+/**
+ * Move a YYYY-MM-DD key by a number of days.
+ */
+function shiftDateKey(key, days) {
+  const d = new Date(`${key}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
 /**
  * Aggregate raw commit data into per-day totals.
  * Returns a Map<string, { additions, deletions, commits }> keyed by YYYY-MM-DD.
+ * Entries that already carry a `day` key keep it.
  */
-function aggregateByDay(commits) {
+function aggregateByDay(commits, timeZone = "UTC") {
   const map = new Map();
   for (const c of commits) {
-    const key = toDateKey(new Date(c.date));
+    const key = c.day || toDateKey(new Date(c.date), timeZone);
     const entry = map.get(key) || { additions: 0, deletions: 0, commits: 0 };
     entry.additions += c.additions;
     entry.deletions += c.deletions;
@@ -27,22 +63,16 @@ function aggregateByDay(commits) {
 }
 
 /**
- * Fill missing days with zeros and return a sorted array.
+ * Fill missing days with zeros and return a sorted array covering every day
+ * from `from` to `to` as seen in `timeZone`.
  */
-function fillDays(dayMap, from, to) {
+function fillDays(dayMap, from, to, timeZone = "UTC") {
   const result = [];
-  const current = new Date(from);
-  current.setHours(0, 0, 0, 0);
-  const end = new Date(to);
-  end.setHours(23, 59, 59, 999);
-
-  while (current <= end) {
-    const key = toDateKey(current);
+  const endKey = toDateKey(to, timeZone);
+  for (let key = toDateKey(from, timeZone); key <= endKey; key = shiftDateKey(key, 1)) {
     const entry = dayMap.get(key) || { additions: 0, deletions: 0, commits: 0 };
     result.push({ date: key, ...entry });
-    current.setDate(current.getDate() + 1);
   }
-
   return result;
 }
 
@@ -151,12 +181,12 @@ function calculateStats(dailyData, allDailyData, calendar) {
 /**
  * Process raw commit data into chart-ready data.
  */
-function processData(commits, since, now, yearAgo, calendar) {
-  const dayMap = aggregateByDay(commits);
-  const chartData = fillDays(dayMap, since, now);
-  const allData = fillDays(dayMap, yearAgo, now);
+function processData(commits, since, now, yearAgo, calendar, timeZone = "UTC") {
+  const dayMap = aggregateByDay(commits, timeZone);
+  const chartData = fillDays(dayMap, since, now, timeZone);
+  const allData = fillDays(dayMap, yearAgo, now, timeZone);
   const stats = calculateStats(chartData, allData, calendar);
   return { chartData, stats };
 }
 
-module.exports = { processData, toDateKey };
+module.exports = { processData, toDateKey, shiftDateKey, assertValidTimeZone };

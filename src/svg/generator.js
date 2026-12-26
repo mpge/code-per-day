@@ -57,7 +57,7 @@ function renderStreakCard(x, y, w, h, streak, theme) {
 function generateSVG(chartData, stats, login, theme, options = {}) {
   const { chartType = "bars", animate = true, periodDays = 30, imageType = "code" } = options;
   const isCommitChart = imageType === "commits";
-  const periodLabel = periodDays <= 30 ? "30d Avg" : periodDays <= 90 ? "90d Avg" : "Year Avg";
+  const periodLabel = periodDays === 365 ? "Year Avg" : `${periodDays}d Avg`;
 
   const headerY = PADDING;
   const statsY = headerY + 36;

@@ -81,6 +81,7 @@ jobs:
           output_path: ./code-per-day
           image_types: "code,commits"
           all_themes: "false"
+          timezone: America/New_York
 
       - name: Commit
         run: |
@@ -131,13 +132,14 @@ After the first run, the workflow runs automatically every day at 4 AM UTC.
 | Input | Default | Description |
 |-------|---------|-------------|
 | `github_token` | *required* | GitHub PAT. Use `repo` scope for private repos. |
-| `username` | authenticated user | GitHub username to generate charts for |
+| `username` | authenticated user | GitHub username to generate charts for. With the built-in `GITHUB_TOKEN`, defaults to the repository owner. |
 | `theme` | `dark` | Theme name (see below) |
-| `period` | `30` | Number of days to chart (30, 90, 365) |
+| `period` | `30` | Number of days to chart, today included (e.g. 30, 90, 365, 730) |
 | `output_path` | `./code-per-day` | Output directory for SVG files |
 | `all_themes` | `false` | Generate an SVG for every built-in theme |
 | `chart_type` | `bars` | Chart style: `bars` or `area` |
 | `image_types` | `code` | Image families to generate: `code`, `commits`, or `all` |
+| `timezone` | `UTC` | IANA time zone that decides which day a commit counts toward, e.g. `America/New_York` |
 | `animations` | `true` | Enable CSS entrance animations |
 
 Generated filenames:
@@ -200,7 +202,10 @@ Counts come from the GitHub API, which applies its own privacy filters. Expect g
 - **Fine-grained PATs** are only partially supported. They work for public repos and personal private repos, but most orgs have not enabled fine-grained PAT access, and commit history in those org repos will be invisible. Use a classic PAT with `repo` scope for full coverage.
 - **Org-enforced member privacy** cannot be worked around. If an org admin has restricted contribution visibility at the org level, neither the GraphQL API nor any token scope can expose those commits — the filter runs server-side.
 - **External collaborator repos** only appear when the token has read access or when GitHub attributed your commit to the repo's public contribution graph. Repos you've never been granted access to will be missing.
-- **Commits without linked GitHub identity.** If a commit was authored with an email that isn't verified on your GitHub account, matching falls back to noreply patterns and git author name; commits with no link to your login at all will be skipped.
+- **Commits without linked GitHub identity.** If a commit was authored with an email that isn't verified on your GitHub account, matching falls back to your noreply address, an email whose part before the `@` is exactly your login, and a git author name equal to your login; commits with no link to your login at all will be skipped.
+- **Forks only count commits GitHub links to your account.** A fork carries its upstream's whole history, so instead of reading every commit, the action asks GitHub for yours only. A commit in a fork whose author email isn't verified on your account won't be counted.
+- **The streak comes from GitHub's contribution calendar**, so `timezone` does not change how it counts days.
+- **GitHub API errors.** Heavy queries sometimes fail with a 502. The action retries with backoff and asks for smaller pages; if a repo still fails, the run adds a warning to the workflow summary naming the repos whose commits are missing.
 
 ## License
 

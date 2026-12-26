@@ -1,7 +1,17 @@
 const assert = require("assert");
 const { processData } = require("./aggregator");
 const { parseImageTypes, getOutputFileName } = require("./index");
-const { extendCalendarForStreak } = require("./github");
+const {
+  extendCalendarForStreak,
+  withRetry,
+  isCommitByAuthor,
+  dedupeCommits,
+  splitIntoDayRanges,
+  getRepoCommitStats,
+  resolveTarget,
+  mergeCommitAndPRStats,
+} = require("./github");
+const { toDateKey } = require("./aggregator");
 
 function makeDate(date) {
   return new Date(`${date}T12:00:00Z`);
@@ -83,10 +93,129 @@ async function testStreakNotCappedAtOneYear() {
   assert.strictEqual(requests, 0);
 }
 
+function badGateway() {
+  const err = new Error("<html><head><title>502 Bad Gateway</title></head></html>");
+  err.status = 502;
+  return err;
+}
+
+async function testRetriesTransientErrors() {
+  let calls = 0;
+  const flaky = async () => {
+    calls++;
+    if (calls < 3) throw badGateway();
+    return { ok: true };
+  };
+  const gql = withRetry(flaky, { baseDelayMs: 1, sleep: async () => {} });
+  assert.deepStrictEqual(await gql("q"), { ok: true });
+  assert.strictEqual(calls, 3);
+
+  // Non-transient errors are not retried
+  calls = 0;
+  const broken = withRetry(async () => { calls++; throw new Error("Could not resolve to a Repository"); }, { sleep: async () => {} });
+  await assert.rejects(broken("q"));
+  assert.strictEqual(calls, 1);
+}
+
+async function testCommitPagesShrinkOnRepeated502() {
+  const sizes = [];
+  const gql = async (_q, vars) => {
+    sizes.push(vars.first);
+    if (vars.first > 25) throw badGateway();
+    return {
+      repository: { defaultBranchRef: { target: { history: {
+        nodes: [{ oid: "a1", additions: 5, deletions: 1, committedDate: "2026-12-20T10:00:00Z", author: { user: { id: "U1", login: "dev" } } }],
+        pageInfo: { hasNextPage: false, endCursor: null },
+      } } } },
+    };
+  };
+  const { commits, failed } = await getRepoCommitStats(gql, "o", "r", new Date("2026-01-01"), "U1", "dev");
+  assert.deepStrictEqual(sizes, [100, 50, 25]);
+  assert.strictEqual(failed, false);
+  assert.strictEqual(commits.length, 1);
+}
+
+async function testForksAskGitHubForOnlyTheUsersCommits() {
+  const authors = [];
+  const gql = async (_q, vars) => {
+    authors.push(vars.author);
+    return { repository: { defaultBranchRef: { target: { history: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } } };
+  };
+  await getRepoCommitStats(gql, "o", "fork", new Date("2026-01-01"), "U1", "dev", { isFork: true });
+  await getRepoCommitStats(gql, "o", "own", new Date("2026-01-01"), "U1", "dev");
+  assert.deepStrictEqual(authors, [{ id: "U1" }, null]);
+}
+
+function testAuthorMatching() {
+  const match = (author) => isCommitByAuthor(author, "U1", "mpge");
+  assert.ok(match({ user: { id: "U1" } }));
+  assert.ok(match({ email: "12345+mpge@users.noreply.github.com" }));
+  assert.ok(match({ email: "mpge@users.noreply.github.com" }));
+  assert.ok(match({ email: "MPGE@example.com" }));
+  assert.ok(!match({ email: "ampgeorge@example.com" }));
+  assert.ok(!match({ email: "someone@mpge.dev" }));
+  assert.ok(!match({ email: "12345+mpgex@users.noreply.github.com" }));
+}
+
+function testDedupeDropsForkCopies() {
+  const commits = dedupeCommits([
+    { oid: "a", additions: 1, deletions: 0, date: "2026-12-01T00:00:00Z" },
+    { oid: "a", additions: 1, deletions: 0, date: "2026-12-01T00:00:00Z" },
+    { oid: "b", additions: 2, deletions: 0, date: "2026-12-01T00:00:00Z" },
+  ]);
+  assert.deepStrictEqual(commits.map((c) => c.oid), ["a", "b"]);
+}
+
+function testDayRangesDoNotOverlap() {
+  const ranges = splitIntoDayRanges("2025-12-24", "2026-12-25");
+  assert.strictEqual(ranges[0].from, "2025-12-24");
+  assert.strictEqual(ranges[ranges.length - 1].to, "2026-12-25");
+  for (let i = 1; i < ranges.length; i++) {
+    assert.ok(ranges[i].from > ranges[i - 1].to, `overlap at ${ranges[i].from}`);
+    assert.ok(ranges[i].from <= ranges[i].to);
+  }
+}
+
+async function testBotTokenFallsBackToRepoOwner() {
+  const gql = async (query, vars) => {
+    if (query.includes("viewer")) return { viewer: { login: "github-actions[bot]", id: "B1" } };
+    return { user: { login: vars.login, id: "U9" } };
+  };
+  const target = await resolveTarget(gql, "", { GITHUB_REPOSITORY_OWNER: "mpge" });
+  assert.deepStrictEqual(target, { login: "mpge", id: "U9", isViewer: false });
+  await assert.rejects(resolveTarget(gql, "", {}), /not a user/);
+}
+
+function testTimeZoneMovesLateCommitsToTheirLocalDay() {
+  // 01:30 UTC on Dec 21 is 20:30 on Dec 20 in New York
+  const late = new Date("2026-12-21T01:30:00Z");
+  assert.strictEqual(toDateKey(late), "2026-12-21");
+  assert.strictEqual(toDateKey(late, "America/New_York"), "2026-12-20");
+
+  const merged = mergeCommitAndPRStats(
+    [{ additions: 7, deletions: 2, date: "2026-12-21T01:30:00Z" }],
+    [],
+    "America/New_York"
+  );
+  const now = new Date("2026-12-21T02:00:00Z");
+  const since = new Date("2026-12-19T02:00:00Z");
+  const { chartData, stats } = processData(merged, since, now, since, null, "America/New_York");
+  assert.deepStrictEqual(chartData.map((d) => d.date), ["2026-12-18", "2026-12-19", "2026-12-20"]);
+  assert.strictEqual(stats.today.additions, 7);
+}
+
 async function run() {
   testProcessDataTracksCommitCounts();
   testImageTypeParsing();
   await testStreakNotCappedAtOneYear();
+  await testRetriesTransientErrors();
+  await testCommitPagesShrinkOnRepeated502();
+  await testForksAskGitHubForOnlyTheUsersCommits();
+  testAuthorMatching();
+  testDedupeDropsForkCopies();
+  testDayRangesDoNotOverlap();
+  await testBotTokenFallsBackToRepoOwner();
+  testTimeZoneMovesLateCommitsToTheirLocalDay();
   console.log("All tests passed");
 }
 
