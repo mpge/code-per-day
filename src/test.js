@@ -12,6 +12,7 @@ const {
   mergeCommitAndPRStats,
 } = require("./github");
 const { toDateKey } = require("./aggregator");
+const { renderCommitChart, computeCommitScale, niceCeiling } = require("./svg/commits-chart");
 
 function makeDate(date) {
   return new Date(`${date}T12:00:00Z`);
@@ -204,6 +205,48 @@ function testTimeZoneMovesLateCommitsToTheirLocalDay() {
   assert.strictEqual(stats.today.additions, 7);
 }
 
+function barHeights(svg) {
+  return [...svg.matchAll(/<rect [^>]*height="([\d.]+)"[^>]*><title>/g)].map((m) => Number(m[1]));
+}
+
+function testCommitBarsScaleToTheBusiestDay() {
+  // A real month: most days near 25 commits, two very busy days.
+  const counts = [12, 18, 25, 25, 25, 26, 26, 29, 32, 34, 45, 46, 49, 51, 82, 127, 177];
+  const data = counts.map((commits, i) => ({ date: `2026-12-${String(i + 1).padStart(2, "0")}`, commits }));
+
+  assert.deepStrictEqual(computeCommitScale(data), { ceiling: 200, capped: false });
+
+  const theme = { gridLine: "#111", border: "#222", textSecondary: "#333", accent: "#444" };
+  const svg = renderCommitChart(data, theme, { chartX: 60, chartY: 100, chartW: 700, chartH: 300 });
+  const heights = barHeights(svg);
+
+  assert.strictEqual(heights.length, counts.length);
+  // 127 and 177 used to draw as the same full-height bar.
+  assert.ok(heights[16] > heights[15] * 1.3, "the 177-commit day must stand taller than the 127-commit day");
+  assert.ok(!svg.includes("<polygon"), "no bar is cut off");
+  for (const tick of ["200", "150", "100", "50", "0"]) {
+    assert.ok(svg.includes(`>${tick}</text>`), `axis shows ${tick}`);
+  }
+}
+
+function testCommitScaleOnlyHoldsDownAnExtremeDay() {
+  const data = Array.from({ length: 30 }, (_, i) => ({ date: `2026-11-${String(i + 1).padStart(2, "0")}`, commits: 5 }));
+  data[10].commits = 4000;
+
+  const scale = computeCommitScale(data);
+  assert.strictEqual(scale.capped, true);
+  assert.strictEqual(scale.ceiling, 12);
+
+  const theme = { gridLine: "#111", border: "#222", textSecondary: "#333", accent: "#444" };
+  const svg = renderCommitChart(data, theme, { chartX: 60, chartY: 100, chartW: 700, chartH: 300 });
+  assert.ok(svg.includes(">4,000</text>"), "a cut-off bar carries its real count");
+
+  assert.strictEqual(niceCeiling(1), 4);
+  assert.strictEqual(niceCeiling(9), 12);
+  assert.strictEqual(niceCeiling(100), 100);
+  assert.strictEqual(niceCeiling(1001), 1200);
+}
+
 async function run() {
   testProcessDataTracksCommitCounts();
   testImageTypeParsing();
@@ -216,6 +259,8 @@ async function run() {
   testDayRangesDoNotOverlap();
   await testBotTokenFallsBackToRepoOwner();
   testTimeZoneMovesLateCommitsToTheirLocalDay();
+  testCommitBarsScaleToTheBusiestDay();
+  testCommitScaleOnlyHoldsDownAnExtremeDay();
   console.log("All tests passed");
 }
 
