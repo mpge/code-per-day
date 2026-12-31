@@ -637,6 +637,16 @@ async function resolveTarget(gql, username, env = process.env) {
   return { login: user.login, id: user.id, isViewer: false };
 }
 
+// Calendar arithmetic avoids adding or losing a day across daylight-saving
+// transitions. The returned instant merely needs to lie within the first day.
+function chartStart(now, days, timeZone) {
+  const first = shiftDateKey(toDateKey(now, timeZone), 1 - days);
+  const noon = new Date(`${first}T12:00:00Z`);
+  // East of UTC+12, noon UTC falls on the following local day.
+  if (toDateKey(noon, timeZone) > first) noon.setUTCHours(0);
+  return noon;
+}
+
 /**
  * Main entry: fetch all commit data for the user across contributed repos.
  */
@@ -649,16 +659,17 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
 
   const now = new Date();
   // Chart exactly `days` days, today included
-  const since = new Date(now);
-  since.setDate(since.getDate() - (days - 1));
+  const since = chartStart(now, days, timeZone);
 
   // Also fetch a full year for yearly average calculation
   const yearAgo = new Date(now);
   yearAgo.setFullYear(yearAgo.getFullYear() - 1);
 
   // One extra day so the oldest charted day is complete in any time zone
-  const fetchSince = new Date(days >= 365 ? since : yearAgo);
-  fetchSince.setUTCDate(fetchSince.getUTCDate() - 1);
+  const firstKey = toDateKey(since, timeZone);
+  const yearKey = toDateKey(yearAgo, timeZone);
+  const oldest = firstKey < yearKey ? firstKey : yearKey;
+  const fetchSince = new Date(`${shiftDateKey(oldest, -1)}T00:00:00Z`);
 
   // Fetch contribution calendar (for accurate streak counting)
   const calendar = await getContributionCalendar(gql, login, yearAgo, now);
@@ -727,6 +738,7 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
 
 module.exports = {
   fetchAllCommitData,
+  chartStart,
   extendCalendarForStreak,
   streakReachesCalendarStart,
   withRetry,

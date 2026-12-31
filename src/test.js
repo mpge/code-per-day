@@ -249,6 +249,20 @@ function testCommitScaleOnlyHoldsDownAnExtremeDay() {
 
 async function run() {
   {
+    const { chartStart } = require("./github");
+    for (const [instant, zone, expected] of [
+      ["2026-03-09T04:15:00Z", "America/Toronto", "2026-03-08"],
+      ["2026-11-02T04:30:00Z", "America/Toronto", "2026-10-31"],
+      ["2026-12-31T16:00:00Z", "Pacific/Kiritimati", "2026-12-31"],
+      ["2026-01-01T05:00:00Z", "Etc/GMT+12", "2025-12-30"]
+    ]) {
+      const now = new Date(instant);
+      const start = chartStart(now, 2, zone);
+      assert.strictEqual(toDateKey(start, zone), expected);
+      assert.strictEqual(processData([], start, now, start, null, zone).chartData.length, 2);
+    }
+  }
+  {
     const { getPullRequestStats } = require("./github");
     const ranges = [];
     const result = await getPullRequestStats(async (_, { searchQuery }) => {
