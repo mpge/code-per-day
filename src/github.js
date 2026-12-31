@@ -407,7 +407,9 @@ async function getPullRequestStats(gql, login, since, now = new Date()) {
   const prs = [];
   let failed = false;
 
-  for (const window of splitIntoDayRanges(toDateKey(since), toDateKey(now))) {
+  const windows = splitIntoDayRanges(toDateKey(since), toDateKey(now));
+  while (windows.length) {
+    const window = windows.shift();
     const range = `${window.from}..${window.to}`;
     const searchQuery = `author:${login} type:pr is:merged merged:${range}`;
     let cursor = null;
@@ -443,11 +445,22 @@ async function getPullRequestStats(gql, login, since, now = new Date()) {
       }
 
       if (cursor === null && result.search.issueCount > 1000) {
-        console.warn(`  PR search for ${range} matched ${result.search.issueCount} PRs; GitHub returns only the first 1,000`);
+        // Discard this page before splitting so a PR cannot appear twice.
+        if (window.from < window.to) {
+          const span = (Date.parse(window.to) - Date.parse(window.from)) / 86400000;
+          const midpoint = shiftDateKey(window.from, Math.floor(span / 2));
+          windows.unshift(
+            { from: window.from, to: midpoint },
+            { from: shiftDateKey(midpoint, 1), to: window.to }
+          );
+          break;
+        }
+        failed = true;
+        console.warn(`  More than 1,000 merged PRs on ${window.from}; this day may be incomplete`);
       }
 
       for (const node of result.search.nodes) {
-        if (node.mergedAt) {
+        if (node?.mergedAt) {
           prs.push({
             additions: node.additions,
             deletions: node.deletions,

@@ -248,6 +248,20 @@ function testCommitScaleOnlyHoldsDownAnExtremeDay() {
 }
 
 async function run() {
+  {
+    const { getPullRequestStats } = require("./github");
+    const ranges = [];
+    const result = await getPullRequestStats(async (_, { searchQuery }) => {
+      const range = searchQuery.split("merged:")[1];
+      ranges.push(range);
+      return { search: { issueCount: ranges.length === 1 ? 1111 : 1,
+        nodes: [null, { mergedAt: range.slice(0,10), additions: ranges.length, deletions: 0 }],
+        pageInfo: { hasNextPage: false } } };
+    }, "sample", makeDate("2026-12-30"), makeDate("2026-12-31"));
+    assert.deepStrictEqual(ranges, ["2026-12-30..2026-12-31", "2026-12-30..2026-12-30", "2026-12-31..2026-12-31"]);
+    assert.deepStrictEqual(result.prs.map(pr => pr.additions), [2, 3]);
+    assert.strictEqual(result.failed, false);
+  }
   const end = makeDate("2027-01-01");
   const activity = new Map([["2026-12-30", 5], ["2026-12-31", 0], ["2027-01-01", 0], ["2027-01-02", 0]]);
   assert.strictEqual(processData([], end, end, end, activity).stats.streak, 0);
