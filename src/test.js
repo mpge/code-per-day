@@ -248,6 +248,12 @@ function testCommitScaleOnlyHoldsDownAnExtremeDay() {
 }
 
 async function run() {
+  const { parsePeriod } = require("./index");
+  assert.strictEqual(parsePeriod(""), 30);
+  assert.strictEqual(parsePeriod(" 730 "), 730);
+  for (const value of ["0", "2.5", "-3", "30days", "1e4", "9007199254740993"]) {
+    assert.throws(() => parsePeriod(value), /whole number/);
+  }
   // A merged PR can carry line changes without a commit authored on the merge day.
   const day = makeDate("2026-12-10");
   const merged = mergeCommitAndPRStats([], [{ date: day, additions: 15, deletions: 1 }]);
