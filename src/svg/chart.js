@@ -62,8 +62,9 @@ function renderBarChart(data, theme, opts) {
 
   const maxVal = computeScaleCeiling(data);
 
-  const barGap = 2;
-  const barWidth = Math.max(2, (chartW - barGap * data.length) / data.length);
+  const slot = chartW / data.length;
+  const barGap = Math.min(2, slot / 4);
+  const barWidth = slot - barGap;
   const midY = chartY + chartH / 2;
   const halfH = chartH / 2 - 10;
 
@@ -90,7 +91,7 @@ function renderBarChart(data, theme, opts) {
   // Bars
   for (let i = 0; i < data.length; i++) {
     const d = data[i];
-    const x = chartX + i * (barWidth + barGap);
+    const x = chartX + i * slot + barGap / 2;
 
     // Addition bar (goes up from middle)
     if (d.additions > 0) {
@@ -103,7 +104,7 @@ function renderBarChart(data, theme, opts) {
       bars += `</rect>`;
       if (isOutlier) {
         // Small triangle marker at top of capped bar
-        const cx = x + barWidth / 2;
+        const cx = Math.max(chartX + 4, Math.min(chartX + chartW - 4, x + barWidth / 2));
         bars += `<polygon points="${cx - 4},${midY - h + 1} ${cx + 4},${midY - h + 1} ${cx},${midY - h - 5}" fill="${theme.additions}" opacity="0.7"/>`;
       }
     }
@@ -118,7 +119,7 @@ function renderBarChart(data, theme, opts) {
       bars += `<title>${d.date}: -${d.deletions.toLocaleString("en-US")} deletions</title>`;
       bars += `</rect>`;
       if (isOutlier) {
-        const cx = x + barWidth / 2;
+        const cx = Math.max(chartX + 4, Math.min(chartX + chartW - 4, x + barWidth / 2));
         bars += `<polygon points="${cx - 4},${midY + h - 1} ${cx + 4},${midY + h - 1} ${cx},${midY + h + 5}" fill="${theme.deletions}" opacity="0.7"/>`;
       }
     }

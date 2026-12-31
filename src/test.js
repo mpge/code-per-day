@@ -249,6 +249,18 @@ function testCommitScaleOnlyHoldsDownAnExtremeDay() {
 
 async function run() {
   {
+    const { renderBarChart } = require("./svg/chart");
+    for (const days of [30, 365, 730]) {
+      const rows = Array.from({ length: days }, () => ({ date: "2026-01-01", additions: 1, deletions: 1, commits: 1 }));
+      for (const render of [renderBarChart, renderCommitChart]) {
+        const svg = render(rows, {}, { chartX: 60, chartY: 100, chartW: 700, chartH: 300 });
+        const bars = [...svg.matchAll(/<rect x="([\d.]+)" [^>]*width="([\d.]+)"/g)];
+        assert.strictEqual(bars.length, days * (render === renderBarChart ? 2 : 1));
+        for (const [, x, width] of bars) assert.ok(+width > 0 && +x >= 60 && +x + +width <= 760);
+      }
+    }
+  }
+  {
     const { chartStart } = require("./github");
     for (const [instant, zone, expected] of [
       ["2026-03-09T04:15:00Z", "America/Toronto", "2026-03-08"],
