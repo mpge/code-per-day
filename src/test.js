@@ -249,6 +249,17 @@ function testCommitScaleOnlyHoldsDownAnExtremeDay() {
 
 async function run() {
   {
+    const { generateSVG } = require("./svg/generator");
+    const when = makeDate("2026-12-31");
+    const { chartData, stats } = processData([{ date: when, additions: 6, deletions: 2, commits: 4 }], when, when, when);
+    for (const imageType of ["commits", "code"]) {
+      const svg = generateSVG(chartData, stats, "a&b", {}, { imageType });
+      assert.ok(svg.includes('role="img"') && svg.includes("@a&amp;b</title>"));
+      assert.ok(svg.includes(imageType === "commits" ? "<desc>4 commits" : "<desc>6 additions and 2 deletions"));
+      assert.ok(svg.includes("to 2026-12-31.</desc>"));
+    }
+  }
+  {
     const { renderAreaChart } = require("./svg/chart");
     const svg = renderAreaChart([{ date: "2026-01-04", additions: 42, deletions: 12 }],
       {}, { chartX: 60, chartY: 100, chartW: 700, chartH: 300 });

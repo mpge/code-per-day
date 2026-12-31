@@ -115,7 +115,14 @@ function generateSVG(chartData, stats, login, theme, options = {}) {
     <text x="${PADDING + 110}" y="${legendY + 4}" fill="${theme.text}" font-size="11" font-family="'Segoe UI', sans-serif">Deletions</text>
     <text x="${WIDTH - PADDING}" y="${legendY + 4}" fill="${theme.textSecondary}" font-size="10" font-family="'Segoe UI', sans-serif" text-anchor="end">Last ${chartData.length} days · ${formatNum(stats.periodTotal.additions)} / ${formatNum(-stats.periodTotal.deletions)} lines</text>`;
 
-  return `<svg width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
+  const totals = stats.periodTotal;
+  const description = isCommitChart
+    ? `${totals.commits} commits`
+    : `${totals.additions} additions and ${totals.deletions} deletions`;
+  const span = chartData.length ? ` from ${chartData[0].date} to ${chartData.at(-1).date}` : "";
+  return `<svg width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg" role="img">
+  <title>${isCommitChart ? "Commits" : "Code"} per day for @${escapeXml(login)}</title>
+  <desc>${escapeXml(description + span)}.</desc>
   ${renderAnimations(animate)}
 
   <rect width="${WIDTH}" height="${HEIGHT}" rx="12" fill="${theme.bg}" ${theme.bg === "transparent" ? "" : `stroke="${theme.border}" stroke-width="1"`}/>
