@@ -249,6 +249,18 @@ function testCommitScaleOnlyHoldsDownAnExtremeDay() {
 
 async function run() {
   {
+    const { dateTicks } = require("./svg/chart");
+    for (const length of [1, 7, 30, 182, 365, 730]) {
+      const ticks = [...dateTicks(length)];
+      assert.strictEqual(ticks[0], 0);
+      assert.strictEqual(ticks.at(-1), length - 1);
+      assert.ok(ticks.length <= 7);
+      for (let i = 1; i < ticks.length; i++) {
+        assert.ok(ticks[i] - ticks[i - 1] >= Math.floor((length - 1) / 6));
+      }
+    }
+  }
+  {
     const { renderBarChart } = require("./svg/chart");
     for (const days of [30, 365, 730]) {
       const rows = Array.from({ length: days }, () => ({ date: "2026-01-01", additions: 1, deletions: 1, commits: 1 }));

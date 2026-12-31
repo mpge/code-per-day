@@ -11,6 +11,14 @@ function formatNum(n, prefix = true) {
   return n >= 0 ? `+${abs}` : `-${abs}`;
 }
 
+// Space labels across the full period, including both endpoints.
+function dateTicks(length) {
+  if (length < 2) return new Set([0]);
+  const intervals = Math.min(6, length - 1);
+  return new Set(Array.from({ length: intervals + 1 },
+    (_, i) => Math.round(i * (length - 1) / intervals)));
+}
+
 /**
  * Format a short date label from YYYY-MM-DD.
  */
@@ -70,6 +78,7 @@ function renderBarChart(data, theme, opts) {
 
   let bars = "";
   let labels = "";
+  const ticks = dateTicks(data.length);
 
   // Grid lines
   const gridLines = 4;
@@ -125,8 +134,7 @@ function renderBarChart(data, theme, opts) {
     }
 
     // Date labels (every ~7 days or so)
-    const labelInterval = Math.max(1, Math.floor(data.length / 6));
-    if (i % labelInterval === 0 || i === data.length - 1) {
+    if (ticks.has(i)) {
       labels += `<text x="${x + barWidth / 2}" y="${chartY + chartH + 16}" fill="${theme.textSecondary}" font-size="10" font-family="'Segoe UI', sans-serif" text-anchor="middle">${formatDateLabel(d.date)}</text>`;
     }
   }
@@ -195,9 +203,9 @@ function renderAreaChart(data, theme, opts) {
   svg += `<path d="${delLine}" fill="none" stroke="${theme.deletions}" stroke-width="2"/>`;
 
   // Date labels
-  const labelInterval = Math.max(1, Math.floor(data.length / 6));
+  const ticks = dateTicks(data.length);
   for (let i = 0; i < data.length; i++) {
-    if (i % labelInterval === 0 || i === data.length - 1) {
+    if (ticks.has(i)) {
       const x = chartX + i * step;
       svg += `<text x="${x}" y="${chartY + chartH + 16}" fill="${theme.textSecondary}" font-size="10" font-family="'Segoe UI', sans-serif" text-anchor="middle">${formatDateLabel(data[i].date)}</text>`;
     }
@@ -206,4 +214,4 @@ function renderAreaChart(data, theme, opts) {
   return svg;
 }
 
-module.exports = { renderBarChart, renderAreaChart, formatNum, formatDateLabel };
+module.exports = { dateTicks, renderBarChart, renderAreaChart, formatNum, formatDateLabel };

@@ -2,7 +2,7 @@
 // Author: MPGE (https://github.com/mpge)
 // Licensed under MIT
 
-const { formatDateLabel } = require("./chart");
+const { formatDateLabel, dateTicks } = require("./chart");
 
 function formatCount(n) {
   return Math.max(0, n).toLocaleString("en-US");
@@ -65,6 +65,7 @@ function renderCommitChart(data, theme, opts) {
 
   let svg = "";
   let labels = "";
+  const ticks = dateTicks(data.length);
 
   for (let i = 0; i <= GRID_STEPS; i++) {
     const y = chartY + (usableH / GRID_STEPS) * i;
@@ -102,8 +103,7 @@ function renderCommitChart(data, theme, opts) {
       }
     }
 
-    const labelInterval = Math.max(1, Math.floor(data.length / 6));
-    if (i % labelInterval === 0 || i === data.length - 1) {
+    if (ticks.has(i)) {
       labels += `<text x="${x + barWidth / 2}" y="${chartY + chartH + 16}" fill="${theme.textSecondary}" font-size="10" ${font} text-anchor="middle">${formatDateLabel(d.date)}</text>`;
     }
   }
