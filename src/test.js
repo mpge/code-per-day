@@ -248,6 +248,13 @@ function testCommitScaleOnlyHoldsDownAnExtremeDay() {
 }
 
 async function run() {
+  // A merged PR can carry line changes without a commit authored on the merge day.
+  const day = makeDate("2026-12-10");
+  const merged = mergeCommitAndPRStats([], [{ date: day, additions: 15, deletions: 1 }]);
+  const report = processData(merged, day, day, day);
+  assert.deepStrictEqual(report.stats.today, { additions: 15, deletions: 1, commits: 0 });
+  assert.strictEqual(report.stats.yearTotal.commits, 0);
+  assert.strictEqual(processData([{ date: day, additions: 0, deletions: 0 }], day, day, day).stats.today.commits, 1);
   testProcessDataTracksCommitCounts();
   testImageTypeParsing();
   await testStreakNotCappedAtOneYear();

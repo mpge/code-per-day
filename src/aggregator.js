@@ -56,7 +56,7 @@ function aggregateByDay(commits, timeZone = "UTC") {
     const entry = map.get(key) || { additions: 0, deletions: 0, commits: 0 };
     entry.additions += c.additions;
     entry.deletions += c.deletions;
-    entry.commits += c.commits || 1;
+    entry.commits += c.commits ?? 1;
     map.set(key, entry);
   }
   return map;
