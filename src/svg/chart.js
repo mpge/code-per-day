@@ -146,6 +146,8 @@ function renderBarChart(data, theme, opts) {
  * Generate the area chart SVG content.
  */
 function renderAreaChart(data, theme, opts) {
+  // A single sample has no span. Show its two values as one bar instead.
+  if (data.length === 1) return renderBarChart(data, theme, opts);
   const { chartX, chartY, chartW, chartH } = opts;
 
   if (data.length === 0) return "";

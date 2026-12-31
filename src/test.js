@@ -249,6 +249,13 @@ function testCommitScaleOnlyHoldsDownAnExtremeDay() {
 
 async function run() {
   {
+    const { renderAreaChart } = require("./svg/chart");
+    const svg = renderAreaChart([{ date: "2026-01-04", additions: 42, deletions: 12 }],
+      {}, { chartX: 60, chartY: 100, chartW: 700, chartH: 300 });
+    assert.ok(svg.includes("+42 additions") && svg.includes("-12 deletions"));
+    assert.ok(!svg.includes("NaN"));
+  }
+  {
     const { dateTicks } = require("./svg/chart");
     for (const length of [1, 7, 30, 182, 365, 730]) {
       const ticks = [...dateTicks(length)];
