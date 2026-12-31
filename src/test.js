@@ -92,6 +92,17 @@ async function testStreakNotCappedAtOneYear() {
   const short = new Map([["2026-12-23", 0], ["2026-12-24", 3], ["2026-12-25", 1]]);
   await extendCalendarForStreak(fakeGql, "someone", short);
   assert.strictEqual(requests, 0);
+
+  // Future padding must neither revive a missed streak nor hide a live one.
+  const padded = new Map([
+    ["2026-12-23", 2], ["2026-12-24", 0], ["2026-12-25", 0], ["2026-12-26", 0],
+  ]);
+  const options = { today: "2026-12-25", maxYears: 1 };
+  await extendCalendarForStreak(fakeGql, "someone", padded, options);
+  assert.strictEqual(requests, 0);
+  padded.set("2026-12-24", 1);
+  await extendCalendarForStreak(fakeGql, "someone", padded, options);
+  assert.strictEqual(requests, 1);
 }
 
 function badGateway() {

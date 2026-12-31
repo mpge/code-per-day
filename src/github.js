@@ -515,18 +515,16 @@ async function getContributionCalendar(gql, login, from, to) {
  * True when the current streak runs all the way back to the oldest day
  * loaded, meaning older calendar data could extend it.
  */
-function streakReachesCalendarStart(calendar) {
+function streakReachesCalendarStart(calendar, today) {
+  if (!calendar.size) return false;
   const dates = [...calendar.keys()].sort();
-  let lastActive = -1;
-  for (let i = dates.length - 1; i >= 0; i--) {
-    if (calendar.get(dates[i]) > 0) {
-      lastActive = i;
-      break;
-    }
-  }
-  if (lastActive < 0) return false;
-  for (let i = lastActive; i >= 0; i--) {
-    if (!(calendar.get(dates[i]) > 0)) return false;
+  const end = today ?? dates.at(-1);
+  // Match the displayed streak: today may be empty, but yesterday may not
+  // also be empty. GitHub can pad the end of the week with future dates.
+  const lastActive = calendar.get(end) > 0 ? end : shiftDateKey(end, -1);
+  if (lastActive < dates[0]) return false;
+  for (let day = lastActive; day >= dates[0]; day = shiftDateKey(day, -1)) {
+    if (!(calendar.get(day) > 0)) return false;
   }
   return true;
 }
@@ -536,8 +534,8 @@ function streakReachesCalendarStart(calendar) {
  * than a year would be cut off at ~365 days. While the streak still reaches
  * the oldest loaded day, fetch the year before it and merge it in.
  */
-async function extendCalendarForStreak(gql, login, calendar, { stopAt, maxYears = 30 } = {}) {
-  for (let i = 0; i < maxYears && streakReachesCalendarStart(calendar); i++) {
+async function extendCalendarForStreak(gql, login, calendar, { stopAt, maxYears = 30, today } = {}) {
+  for (let i = 0; i < maxYears && streakReachesCalendarStart(calendar, today); i++) {
     const earliest = [...calendar.keys()].sort()[0];
     const to = new Date(`${earliest}T00:00:00Z`);
     to.setUTCMilliseconds(-1);
@@ -678,6 +676,7 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
     { login }
   );
   await extendCalendarForStreak(gql, login, calendar, {
+    today: toDateKey(now),
     stopAt: account && account.createdAt ? new Date(account.createdAt) : undefined,
   });
   console.log(`Contribution calendar: ${calendar.size} days loaded`);
