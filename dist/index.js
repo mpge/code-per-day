@@ -28142,6 +28142,9 @@ function renderAnimations(animate) {
       .cpd-stats   { animation: fadeInUp 0.5s ease 0.15s both; }
       .cpd-chart   { animation: fadeInUp 0.5s ease 0.3s both; }
       .cpd-legend  { animation: fadeInUp 0.5s ease 0.45s both; }
+      @media (prefers-reduced-motion: reduce) {
+        .cpd-header, .cpd-stats, .cpd-chart, .cpd-legend { animation: none; }
+      }
     </style>`;
 }
 
