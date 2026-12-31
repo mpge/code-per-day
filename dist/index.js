@@ -26740,25 +26740,16 @@ function fillDays(dayMap, from, to, timeZone = "UTC") {
  * Calculate streak from the contribution calendar (matches GitHub's green squares).
  * Tolerates today being empty (not yet committed).
  */
-function calculateStreakFromCalendar(calendar) {
+function calculateStreakFromCalendar(calendar, today) {
   if (!calendar || calendar.size === 0) return 0;
 
-  // Sort calendar dates descending
-  const dates = [...calendar.keys()].sort().reverse();
-
+  // Ignore future padding in the last week. Only today can still be empty.
+  let date = today;
+  if (!(calendar.get(date) > 0)) date = shiftDateKey(date, -1);
   let streak = 0;
-  let started = false;
-  for (const date of dates) {
-    const count = calendar.get(date);
-    if (count > 0) {
-      started = true;
-      streak++;
-    } else if (!started) {
-      // Skip trailing empty days (today not yet committed)
-      continue;
-    } else {
-      break;
-    }
+  while (calendar.get(date) > 0) {
+    streak++;
+    date = shiftDateKey(date, -1);
   }
   return streak;
 }
@@ -26766,7 +26757,7 @@ function calculateStreakFromCalendar(calendar) {
 /**
  * Calculate summary statistics.
  */
-function calculateStats(dailyData, allDailyData, calendar) {
+function calculateStats(dailyData, allDailyData, calendar, calendarToday) {
   const today = dailyData.length > 0
     ? dailyData[dailyData.length - 1]
     : { additions: 0, deletions: 0, commits: 0 };
@@ -26812,18 +26803,11 @@ function calculateStats(dailyData, allDailyData, calendar) {
   // Use contribution calendar for streak if available (matches GitHub's green squares)
   // Falls back to commit data if calendar not provided
   const streak = calendar
-    ? calculateStreakFromCalendar(calendar)
-    : (() => {
-        let s = 0;
-        let started = false;
-        for (let i = allDailyData.length - 1; i >= 0; i--) {
-          const hasActivity = allDailyData[i].additions > 0 || allDailyData[i].deletions > 0;
-          if (hasActivity) { started = true; s++; }
-          else if (!started) { continue; }
-          else { break; }
-        }
-        return s;
-      })();
+    ? calculateStreakFromCalendar(calendar, calendarToday)
+    : calculateStreakFromCalendar(
+        new Map(allDailyData.map((d) => [d.date, d.commits])),
+        today.date
+      );
 
   return {
     today: { additions: today.additions, deletions: today.deletions, commits: today.commits },
@@ -26845,7 +26829,7 @@ function processData(commits, since, now, yearAgo, calendar, timeZone = "UTC") {
   const dayMap = aggregateByDay(commits, timeZone);
   const chartData = fillDays(dayMap, since, now, timeZone);
   const allData = fillDays(dayMap, yearAgo, now, timeZone);
-  const stats = calculateStats(chartData, allData, calendar);
+  const stats = calculateStats(chartData, allData, calendar, toDateKey(now));
   return { chartData, stats };
 }
 

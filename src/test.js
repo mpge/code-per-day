@@ -248,6 +248,14 @@ function testCommitScaleOnlyHoldsDownAnExtremeDay() {
 }
 
 async function run() {
+  const end = makeDate("2027-01-01");
+  const activity = new Map([["2026-12-30", 5], ["2026-12-31", 0], ["2027-01-01", 0], ["2027-01-02", 0]]);
+  assert.strictEqual(processData([], end, end, end, activity).stats.streak, 0);
+  activity.set("2026-12-31", 1);
+  assert.strictEqual(processData([], end, end, end, activity).stats.streak, 2);
+  activity.delete("2026-12-31");
+  activity.set("2027-01-01", 1);
+  assert.strictEqual(processData([], end, end, end, activity).stats.streak, 1);
   const { parsePeriod } = require("./index");
   assert.strictEqual(parsePeriod(""), 30);
   assert.strictEqual(parsePeriod(" 730 "), 730);
