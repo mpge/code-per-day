@@ -10,6 +10,15 @@ const { processData, assertValidTimeZone } = require("./aggregator");
 const { generateSVG } = require("./svg/generator");
 const { getTheme, getAllThemeNames } = require("./svg/themes");
 
+function parsePeriod(value) {
+  const text = String(value || "30").trim();
+  const days = Number(text);
+  if (!/^[0-9]+$/.test(text) || !Number.isSafeInteger(days) || days < 1) {
+    throw new Error(`period must be a whole number of days, got "${value}"`);
+  }
+  return days;
+}
+
 function parseImageTypes(value) {
   const requested = String(value || "code")
     .split(",")
@@ -42,7 +51,7 @@ async function run() {
     const token = core.getInput("github_token", { required: true });
     const username = core.getInput("username") || "";
     const themeName = core.getInput("theme") || "dark";
-    const period = parseInt(core.getInput("period") || "30", 10);
+    const period = parsePeriod(core.getInput("period"));
     const outputPath = core.getInput("output_path") || "./code-per-day";
     const allThemes = core.getInput("all_themes") === "true";
     const chartType = core.getInput("chart_type") || "bars";
@@ -50,9 +59,6 @@ async function run() {
     const imageTypes = parseImageTypes(core.getInput("image_types") || "code");
     const timeZone = core.getInput("timezone") || "UTC";
     assertValidTimeZone(timeZone);
-    if (!Number.isInteger(period) || period < 1) {
-      throw new Error(`period must be a whole number of days, got "${core.getInput("period")}"`);
-    }
 
     // Fetch data from GitHub
     const { login, commits, since, now, yearAgo, calendar, warnings } = await fetchAllCommitData(
@@ -128,7 +134,7 @@ async function run() {
   }
 }
 
-module.exports = { parseImageTypes, getOutputFileName, run };
+module.exports = { parsePeriod, parseImageTypes, getOutputFileName, run };
 
 if (require.main === module) {
   run();

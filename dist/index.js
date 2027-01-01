@@ -26716,7 +26716,7 @@ function aggregateByDay(commits, timeZone = "UTC") {
     const entry = map.get(key) || { additions: 0, deletions: 0, commits: 0 };
     entry.additions += c.additions;
     entry.deletions += c.deletions;
-    entry.commits += c.commits || 1;
+    entry.commits += c.commits ?? 1;
     map.set(key, entry);
   }
   return map;
@@ -26740,25 +26740,16 @@ function fillDays(dayMap, from, to, timeZone = "UTC") {
  * Calculate streak from the contribution calendar (matches GitHub's green squares).
  * Tolerates today being empty (not yet committed).
  */
-function calculateStreakFromCalendar(calendar) {
+function calculateStreakFromCalendar(calendar, today) {
   if (!calendar || calendar.size === 0) return 0;
 
-  // Sort calendar dates descending
-  const dates = [...calendar.keys()].sort().reverse();
-
+  // Ignore future padding in the last week. Only today can still be empty.
+  let date = today;
+  if (!(calendar.get(date) > 0)) date = shiftDateKey(date, -1);
   let streak = 0;
-  let started = false;
-  for (const date of dates) {
-    const count = calendar.get(date);
-    if (count > 0) {
-      started = true;
-      streak++;
-    } else if (!started) {
-      // Skip trailing empty days (today not yet committed)
-      continue;
-    } else {
-      break;
-    }
+  while (calendar.get(date) > 0) {
+    streak++;
+    date = shiftDateKey(date, -1);
   }
   return streak;
 }
@@ -26766,7 +26757,7 @@ function calculateStreakFromCalendar(calendar) {
 /**
  * Calculate summary statistics.
  */
-function calculateStats(dailyData, allDailyData, calendar) {
+function calculateStats(dailyData, allDailyData, calendar, calendarToday) {
   const today = dailyData.length > 0
     ? dailyData[dailyData.length - 1]
     : { additions: 0, deletions: 0, commits: 0 };
@@ -26812,18 +26803,11 @@ function calculateStats(dailyData, allDailyData, calendar) {
   // Use contribution calendar for streak if available (matches GitHub's green squares)
   // Falls back to commit data if calendar not provided
   const streak = calendar
-    ? calculateStreakFromCalendar(calendar)
-    : (() => {
-        let s = 0;
-        let started = false;
-        for (let i = allDailyData.length - 1; i >= 0; i--) {
-          const hasActivity = allDailyData[i].additions > 0 || allDailyData[i].deletions > 0;
-          if (hasActivity) { started = true; s++; }
-          else if (!started) { continue; }
-          else { break; }
-        }
-        return s;
-      })();
+    ? calculateStreakFromCalendar(calendar, calendarToday)
+    : calculateStreakFromCalendar(
+        new Map(allDailyData.map((d) => [d.date, d.commits])),
+        today.date
+      );
 
   return {
     today: { additions: today.additions, deletions: today.deletions, commits: today.commits },
@@ -26845,7 +26829,7 @@ function processData(commits, since, now, yearAgo, calendar, timeZone = "UTC") {
   const dayMap = aggregateByDay(commits, timeZone);
   const chartData = fillDays(dayMap, since, now, timeZone);
   const allData = fillDays(dayMap, yearAgo, now, timeZone);
-  const stats = calculateStats(chartData, allData, calendar);
+  const stats = calculateStats(chartData, allData, calendar, toDateKey(now, timeZone));
   return { chartData, stats };
 }
 
@@ -27266,7 +27250,9 @@ async function getPullRequestStats(gql, login, since, now = new Date()) {
   const prs = [];
   let failed = false;
 
-  for (const window of splitIntoDayRanges(toDateKey(since), toDateKey(now))) {
+  const windows = splitIntoDayRanges(toDateKey(since), toDateKey(now));
+  while (windows.length) {
+    const window = windows.shift();
     const range = `${window.from}..${window.to}`;
     const searchQuery = `author:${login} type:pr is:merged merged:${range}`;
     let cursor = null;
@@ -27302,11 +27288,22 @@ async function getPullRequestStats(gql, login, since, now = new Date()) {
       }
 
       if (cursor === null && result.search.issueCount > 1000) {
-        console.warn(`  PR search for ${range} matched ${result.search.issueCount} PRs; GitHub returns only the first 1,000`);
+        // Discard this page before splitting so a PR cannot appear twice.
+        if (window.from < window.to) {
+          const span = (Date.parse(window.to) - Date.parse(window.from)) / 86400000;
+          const midpoint = shiftDateKey(window.from, Math.floor(span / 2));
+          windows.unshift(
+            { from: window.from, to: midpoint },
+            { from: shiftDateKey(midpoint, 1), to: window.to }
+          );
+          break;
+        }
+        failed = true;
+        console.warn(`  More than 1,000 merged PRs on ${window.from}; this day may be incomplete`);
       }
 
       for (const node of result.search.nodes) {
-        if (node.mergedAt) {
+        if (node?.mergedAt) {
           prs.push({
             additions: node.additions,
             deletions: node.deletions,
@@ -27361,18 +27358,16 @@ async function getContributionCalendar(gql, login, from, to) {
  * True when the current streak runs all the way back to the oldest day
  * loaded, meaning older calendar data could extend it.
  */
-function streakReachesCalendarStart(calendar) {
+function streakReachesCalendarStart(calendar, today) {
+  if (!calendar.size) return false;
   const dates = [...calendar.keys()].sort();
-  let lastActive = -1;
-  for (let i = dates.length - 1; i >= 0; i--) {
-    if (calendar.get(dates[i]) > 0) {
-      lastActive = i;
-      break;
-    }
-  }
-  if (lastActive < 0) return false;
-  for (let i = lastActive; i >= 0; i--) {
-    if (!(calendar.get(dates[i]) > 0)) return false;
+  const end = today ?? dates.at(-1);
+  // Match the displayed streak: today may be empty, but yesterday may not
+  // also be empty. GitHub can pad the end of the week with future dates.
+  const lastActive = calendar.get(end) > 0 ? end : shiftDateKey(end, -1);
+  if (lastActive < dates[0]) return false;
+  for (let day = lastActive; day >= dates[0]; day = shiftDateKey(day, -1)) {
+    if (!(calendar.get(day) > 0)) return false;
   }
   return true;
 }
@@ -27382,8 +27377,8 @@ function streakReachesCalendarStart(calendar) {
  * than a year would be cut off at ~365 days. While the streak still reaches
  * the oldest loaded day, fetch the year before it and merge it in.
  */
-async function extendCalendarForStreak(gql, login, calendar, { stopAt, maxYears = 30 } = {}) {
-  for (let i = 0; i < maxYears && streakReachesCalendarStart(calendar); i++) {
+async function extendCalendarForStreak(gql, login, calendar, { stopAt, maxYears = 30, today } = {}) {
+  for (let i = 0; i < maxYears && streakReachesCalendarStart(calendar, today); i++) {
     const earliest = [...calendar.keys()].sort()[0];
     const to = new Date(`${earliest}T00:00:00Z`);
     to.setUTCMilliseconds(-1);
@@ -27483,6 +27478,16 @@ async function resolveTarget(gql, username, env = process.env) {
   return { login: user.login, id: user.id, isViewer: false };
 }
 
+// Calendar arithmetic avoids adding or losing a day across daylight-saving
+// transitions. The returned instant merely needs to lie within the first day.
+function chartStart(now, days, timeZone) {
+  const first = shiftDateKey(toDateKey(now, timeZone), 1 - days);
+  const noon = new Date(`${first}T12:00:00Z`);
+  // East of UTC+12, noon UTC falls on the following local day.
+  if (toDateKey(noon, timeZone) > first) noon.setUTCHours(0);
+  return noon;
+}
+
 /**
  * Main entry: fetch all commit data for the user across contributed repos.
  */
@@ -27495,16 +27500,17 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
 
   const now = new Date();
   // Chart exactly `days` days, today included
-  const since = new Date(now);
-  since.setDate(since.getDate() - (days - 1));
+  const since = chartStart(now, days, timeZone);
 
   // Also fetch a full year for yearly average calculation
   const yearAgo = new Date(now);
   yearAgo.setFullYear(yearAgo.getFullYear() - 1);
 
   // One extra day so the oldest charted day is complete in any time zone
-  const fetchSince = new Date(days >= 365 ? since : yearAgo);
-  fetchSince.setUTCDate(fetchSince.getUTCDate() - 1);
+  const firstKey = toDateKey(since, timeZone);
+  const yearKey = toDateKey(yearAgo, timeZone);
+  const oldest = firstKey < yearKey ? firstKey : yearKey;
+  const fetchSince = new Date(`${shiftDateKey(oldest, -1)}T00:00:00Z`);
 
   // Fetch contribution calendar (for accurate streak counting)
   const calendar = await getContributionCalendar(gql, login, yearAgo, now);
@@ -27513,6 +27519,7 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
     { login }
   );
   await extendCalendarForStreak(gql, login, calendar, {
+    today: toDateKey(now, timeZone),
     stopAt: account && account.createdAt ? new Date(account.createdAt) : undefined,
   });
   console.log(`Contribution calendar: ${calendar.size} days loaded`);
@@ -27573,6 +27580,7 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
 
 module.exports = {
   fetchAllCommitData,
+  chartStart,
   extendCalendarForStreak,
   streakReachesCalendarStart,
   withRetry,
@@ -27604,6 +27612,15 @@ const { fetchAllCommitData } = __nccwpck_require__(6474);
 const { processData, assertValidTimeZone } = __nccwpck_require__(1672);
 const { generateSVG } = __nccwpck_require__(1989);
 const { getTheme, getAllThemeNames } = __nccwpck_require__(7840);
+
+function parsePeriod(value) {
+  const text = String(value || "30").trim();
+  const days = Number(text);
+  if (!/^[0-9]+$/.test(text) || !Number.isSafeInteger(days) || days < 1) {
+    throw new Error(`period must be a whole number of days, got "${value}"`);
+  }
+  return days;
+}
 
 function parseImageTypes(value) {
   const requested = String(value || "code")
@@ -27637,7 +27654,7 @@ async function run() {
     const token = core.getInput("github_token", { required: true });
     const username = core.getInput("username") || "";
     const themeName = core.getInput("theme") || "dark";
-    const period = parseInt(core.getInput("period") || "30", 10);
+    const period = parsePeriod(core.getInput("period"));
     const outputPath = core.getInput("output_path") || "./code-per-day";
     const allThemes = core.getInput("all_themes") === "true";
     const chartType = core.getInput("chart_type") || "bars";
@@ -27645,9 +27662,6 @@ async function run() {
     const imageTypes = parseImageTypes(core.getInput("image_types") || "code");
     const timeZone = core.getInput("timezone") || "UTC";
     assertValidTimeZone(timeZone);
-    if (!Number.isInteger(period) || period < 1) {
-      throw new Error(`period must be a whole number of days, got "${core.getInput("period")}"`);
-    }
 
     // Fetch data from GitHub
     const { login, commits, since, now, yearAgo, calendar, warnings } = await fetchAllCommitData(
@@ -27723,7 +27737,7 @@ async function run() {
   }
 }
 
-module.exports = { parseImageTypes, getOutputFileName, run };
+module.exports = { parsePeriod, parseImageTypes, getOutputFileName, run };
 
 if (require.main === require.cache[eval('__filename')]) {
   run();
@@ -27746,6 +27760,14 @@ function formatNum(n, prefix = true) {
   const abs = Math.abs(n).toLocaleString("en-US");
   if (!prefix) return abs;
   return n >= 0 ? `+${abs}` : `-${abs}`;
+}
+
+// Space labels across the full period, including both endpoints.
+function dateTicks(length) {
+  if (length < 2) return new Set([0]);
+  const intervals = Math.min(6, length - 1);
+  return new Set(Array.from({ length: intervals + 1 },
+    (_, i) => Math.round(i * (length - 1) / intervals)));
 }
 
 /**
@@ -27799,13 +27821,15 @@ function renderBarChart(data, theme, opts) {
 
   const maxVal = computeScaleCeiling(data);
 
-  const barGap = 2;
-  const barWidth = Math.max(2, (chartW - barGap * data.length) / data.length);
+  const slot = chartW / data.length;
+  const barGap = Math.min(2, slot / 4);
+  const barWidth = slot - barGap;
   const midY = chartY + chartH / 2;
   const halfH = chartH / 2 - 10;
 
   let bars = "";
   let labels = "";
+  const ticks = dateTicks(data.length);
 
   // Grid lines
   const gridLines = 4;
@@ -27827,7 +27851,7 @@ function renderBarChart(data, theme, opts) {
   // Bars
   for (let i = 0; i < data.length; i++) {
     const d = data[i];
-    const x = chartX + i * (barWidth + barGap);
+    const x = chartX + i * slot + barGap / 2;
 
     // Addition bar (goes up from middle)
     if (d.additions > 0) {
@@ -27840,7 +27864,7 @@ function renderBarChart(data, theme, opts) {
       bars += `</rect>`;
       if (isOutlier) {
         // Small triangle marker at top of capped bar
-        const cx = x + barWidth / 2;
+        const cx = Math.max(chartX + 4, Math.min(chartX + chartW - 4, x + barWidth / 2));
         bars += `<polygon points="${cx - 4},${midY - h + 1} ${cx + 4},${midY - h + 1} ${cx},${midY - h - 5}" fill="${theme.additions}" opacity="0.7"/>`;
       }
     }
@@ -27855,14 +27879,13 @@ function renderBarChart(data, theme, opts) {
       bars += `<title>${d.date}: -${d.deletions.toLocaleString("en-US")} deletions</title>`;
       bars += `</rect>`;
       if (isOutlier) {
-        const cx = x + barWidth / 2;
+        const cx = Math.max(chartX + 4, Math.min(chartX + chartW - 4, x + barWidth / 2));
         bars += `<polygon points="${cx - 4},${midY + h - 1} ${cx + 4},${midY + h - 1} ${cx},${midY + h + 5}" fill="${theme.deletions}" opacity="0.7"/>`;
       }
     }
 
     // Date labels (every ~7 days or so)
-    const labelInterval = Math.max(1, Math.floor(data.length / 6));
-    if (i % labelInterval === 0 || i === data.length - 1) {
+    if (ticks.has(i)) {
       labels += `<text x="${x + barWidth / 2}" y="${chartY + chartH + 16}" fill="${theme.textSecondary}" font-size="10" font-family="'Segoe UI', sans-serif" text-anchor="middle">${formatDateLabel(d.date)}</text>`;
     }
   }
@@ -27874,6 +27897,8 @@ function renderBarChart(data, theme, opts) {
  * Generate the area chart SVG content.
  */
 function renderAreaChart(data, theme, opts) {
+  // A single sample has no span. Show its two values as one bar instead.
+  if (data.length === 1) return renderBarChart(data, theme, opts);
   const { chartX, chartY, chartW, chartH } = opts;
 
   if (data.length === 0) return "";
@@ -27931,9 +27956,9 @@ function renderAreaChart(data, theme, opts) {
   svg += `<path d="${delLine}" fill="none" stroke="${theme.deletions}" stroke-width="2"/>`;
 
   // Date labels
-  const labelInterval = Math.max(1, Math.floor(data.length / 6));
+  const ticks = dateTicks(data.length);
   for (let i = 0; i < data.length; i++) {
-    if (i % labelInterval === 0 || i === data.length - 1) {
+    if (ticks.has(i)) {
       const x = chartX + i * step;
       svg += `<text x="${x}" y="${chartY + chartH + 16}" fill="${theme.textSecondary}" font-size="10" font-family="'Segoe UI', sans-serif" text-anchor="middle">${formatDateLabel(data[i].date)}</text>`;
     }
@@ -27942,7 +27967,7 @@ function renderAreaChart(data, theme, opts) {
   return svg;
 }
 
-module.exports = { renderBarChart, renderAreaChart, formatNum, formatDateLabel };
+module.exports = { dateTicks, renderBarChart, renderAreaChart, formatNum, formatDateLabel };
 
 
 /***/ }),
@@ -27954,7 +27979,7 @@ module.exports = { renderBarChart, renderAreaChart, formatNum, formatDateLabel }
 // Author: MPGE (https://github.com/mpge)
 // Licensed under MIT
 
-const { formatDateLabel } = __nccwpck_require__(200);
+const { formatDateLabel, dateTicks } = __nccwpck_require__(200);
 
 function formatCount(n) {
   return Math.max(0, n).toLocaleString("en-US");
@@ -28008,14 +28033,16 @@ function renderCommitChart(data, theme, opts) {
   if (data.length === 0) return "";
 
   const { ceiling: maxVal } = computeCommitScale(data);
-  const barGap = 2;
-  const barWidth = Math.max(2, (chartW - barGap * data.length) / data.length);
+  const slot = chartW / data.length;
+  const barGap = Math.min(2, slot / 4);
+  const barWidth = slot - barGap;
   const usableH = chartH - 20;
   const baselineY = chartY + usableH;
   const font = `font-family="'Segoe UI', sans-serif"`;
 
   let svg = "";
   let labels = "";
+  const ticks = dateTicks(data.length);
 
   for (let i = 0; i <= GRID_STEPS; i++) {
     const y = chartY + (usableH / GRID_STEPS) * i;
@@ -28030,7 +28057,7 @@ function renderCommitChart(data, theme, opts) {
 
   for (let i = 0; i < data.length; i++) {
     const d = data[i];
-    const x = chartX + i * (barWidth + barGap);
+    const x = chartX + i * slot + barGap / 2;
 
     if (d.commits > 0) {
       const capped = Math.min(d.commits, maxVal);
@@ -28045,7 +28072,7 @@ function renderCommitChart(data, theme, opts) {
 
       if (isOutlier) {
         // The bar stops at the top of the scale, so say how far past it the day went.
-        const cx = x + barWidth / 2;
+        const cx = Math.max(chartX + 4, Math.min(chartX + chartW - 4, x + barWidth / 2));
         svg += `<polygon points="${cx - 4},${y + 1} ${cx + 4},${y + 1} ${cx},${y - 5}" fill="${theme.accent}" opacity="0.7"/>`;
         if (barWidth >= 18) {
           svg += `<text x="${cx}" y="${y - 8}" fill="${theme.textSecondary}" font-size="9" ${font} text-anchor="middle">${formatCount(d.commits)}</text>`;
@@ -28053,8 +28080,7 @@ function renderCommitChart(data, theme, opts) {
       }
     }
 
-    const labelInterval = Math.max(1, Math.floor(data.length / 6));
-    if (i % labelInterval === 0 || i === data.length - 1) {
+    if (ticks.has(i)) {
       labels += `<text x="${x + barWidth / 2}" y="${chartY + chartH + 16}" fill="${theme.textSecondary}" font-size="10" ${font} text-anchor="middle">${formatDateLabel(d.date)}</text>`;
     }
   }
@@ -28115,6 +28141,9 @@ function renderAnimations(animate) {
       .cpd-stats   { animation: fadeInUp 0.5s ease 0.15s both; }
       .cpd-chart   { animation: fadeInUp 0.5s ease 0.3s both; }
       .cpd-legend  { animation: fadeInUp 0.5s ease 0.45s both; }
+      @media (prefers-reduced-motion: reduce) {
+        .cpd-header, .cpd-stats, .cpd-chart, .cpd-legend { animation: none; }
+      }
     </style>`;
 }
 
@@ -28187,7 +28216,14 @@ function generateSVG(chartData, stats, login, theme, options = {}) {
     <text x="${PADDING + 110}" y="${legendY + 4}" fill="${theme.text}" font-size="11" font-family="'Segoe UI', sans-serif">Deletions</text>
     <text x="${WIDTH - PADDING}" y="${legendY + 4}" fill="${theme.textSecondary}" font-size="10" font-family="'Segoe UI', sans-serif" text-anchor="end">Last ${chartData.length} days · ${formatNum(stats.periodTotal.additions)} / ${formatNum(-stats.periodTotal.deletions)} lines</text>`;
 
-  return `<svg width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
+  const totals = stats.periodTotal;
+  const description = isCommitChart
+    ? `${totals.commits} commits`
+    : `${totals.additions} additions and ${totals.deletions} deletions`;
+  const span = chartData.length ? ` from ${chartData[0].date} to ${chartData.at(-1).date}` : "";
+  return `<svg width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg" role="img">
+  <title>${isCommitChart ? "Commits" : "Code"} per day for @${escapeXml(login)}</title>
+  <desc>${escapeXml(description + span)}.</desc>
   ${renderAnimations(animate)}
 
   <rect width="${WIDTH}" height="${HEIGHT}" rx="12" fill="${theme.bg}" ${theme.bg === "transparent" ? "" : `stroke="${theme.border}" stroke-width="1"`}/>

@@ -2,7 +2,7 @@
 // Author: MPGE (https://github.com/mpge)
 // Licensed under MIT
 
-const { formatDateLabel } = require("./chart");
+const { formatDateLabel, dateTicks } = require("./chart");
 
 function formatCount(n) {
   return Math.max(0, n).toLocaleString("en-US");
@@ -56,14 +56,16 @@ function renderCommitChart(data, theme, opts) {
   if (data.length === 0) return "";
 
   const { ceiling: maxVal } = computeCommitScale(data);
-  const barGap = 2;
-  const barWidth = Math.max(2, (chartW - barGap * data.length) / data.length);
+  const slot = chartW / data.length;
+  const barGap = Math.min(2, slot / 4);
+  const barWidth = slot - barGap;
   const usableH = chartH - 20;
   const baselineY = chartY + usableH;
   const font = `font-family="'Segoe UI', sans-serif"`;
 
   let svg = "";
   let labels = "";
+  const ticks = dateTicks(data.length);
 
   for (let i = 0; i <= GRID_STEPS; i++) {
     const y = chartY + (usableH / GRID_STEPS) * i;
@@ -78,7 +80,7 @@ function renderCommitChart(data, theme, opts) {
 
   for (let i = 0; i < data.length; i++) {
     const d = data[i];
-    const x = chartX + i * (barWidth + barGap);
+    const x = chartX + i * slot + barGap / 2;
 
     if (d.commits > 0) {
       const capped = Math.min(d.commits, maxVal);
@@ -93,7 +95,7 @@ function renderCommitChart(data, theme, opts) {
 
       if (isOutlier) {
         // The bar stops at the top of the scale, so say how far past it the day went.
-        const cx = x + barWidth / 2;
+        const cx = Math.max(chartX + 4, Math.min(chartX + chartW - 4, x + barWidth / 2));
         svg += `<polygon points="${cx - 4},${y + 1} ${cx + 4},${y + 1} ${cx},${y - 5}" fill="${theme.accent}" opacity="0.7"/>`;
         if (barWidth >= 18) {
           svg += `<text x="${cx}" y="${y - 8}" fill="${theme.textSecondary}" font-size="9" ${font} text-anchor="middle">${formatCount(d.commits)}</text>`;
@@ -101,8 +103,7 @@ function renderCommitChart(data, theme, opts) {
       }
     }
 
-    const labelInterval = Math.max(1, Math.floor(data.length / 6));
-    if (i % labelInterval === 0 || i === data.length - 1) {
+    if (ticks.has(i)) {
       labels += `<text x="${x + barWidth / 2}" y="${chartY + chartH + 16}" fill="${theme.textSecondary}" font-size="10" ${font} text-anchor="middle">${formatDateLabel(d.date)}</text>`;
     }
   }

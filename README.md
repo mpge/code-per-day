@@ -204,7 +204,7 @@ Counts come from the GitHub API, which applies its own privacy filters. Expect g
 - **External collaborator repos** only appear when the token has read access or when GitHub attributed your commit to the repo's public contribution graph. Repos you've never been granted access to will be missing.
 - **Commits without linked GitHub identity.** If a commit was authored with an email that isn't verified on your GitHub account, matching falls back to your noreply address, an email whose part before the `@` is exactly your login, and a git author name equal to your login; commits with no link to your login at all will be skipped.
 - **Forks only count commits GitHub links to your account.** A fork carries its upstream's whole history, so instead of reading every commit, the action asks GitHub for yours only. A commit in a fork whose author email isn't verified on your account won't be counted.
-- **The streak comes from GitHub's contribution calendar**, so `timezone` does not change how it counts days.
+- **The streak comes from GitHub's contribution calendar**, so `timezone` does not change which day a contribution counts for. It does decide when today ends: set it to your own zone, or the streak can show 0 in the evening before you have committed.
 - **GitHub API errors.** Heavy queries sometimes fail with a 502. The action retries with backoff and asks for smaller pages; if a repo still fails, the run adds a warning to the workflow summary naming the repos whose commits are missing.
 
 ## License

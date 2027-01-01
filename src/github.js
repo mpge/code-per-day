@@ -407,7 +407,9 @@ async function getPullRequestStats(gql, login, since, now = new Date()) {
   const prs = [];
   let failed = false;
 
-  for (const window of splitIntoDayRanges(toDateKey(since), toDateKey(now))) {
+  const windows = splitIntoDayRanges(toDateKey(since), toDateKey(now));
+  while (windows.length) {
+    const window = windows.shift();
     const range = `${window.from}..${window.to}`;
     const searchQuery = `author:${login} type:pr is:merged merged:${range}`;
     let cursor = null;
@@ -443,11 +445,22 @@ async function getPullRequestStats(gql, login, since, now = new Date()) {
       }
 
       if (cursor === null && result.search.issueCount > 1000) {
-        console.warn(`  PR search for ${range} matched ${result.search.issueCount} PRs; GitHub returns only the first 1,000`);
+        // Discard this page before splitting so a PR cannot appear twice.
+        if (window.from < window.to) {
+          const span = (Date.parse(window.to) - Date.parse(window.from)) / 86400000;
+          const midpoint = shiftDateKey(window.from, Math.floor(span / 2));
+          windows.unshift(
+            { from: window.from, to: midpoint },
+            { from: shiftDateKey(midpoint, 1), to: window.to }
+          );
+          break;
+        }
+        failed = true;
+        console.warn(`  More than 1,000 merged PRs on ${window.from}; this day may be incomplete`);
       }
 
       for (const node of result.search.nodes) {
-        if (node.mergedAt) {
+        if (node?.mergedAt) {
           prs.push({
             additions: node.additions,
             deletions: node.deletions,
@@ -502,18 +515,16 @@ async function getContributionCalendar(gql, login, from, to) {
  * True when the current streak runs all the way back to the oldest day
  * loaded, meaning older calendar data could extend it.
  */
-function streakReachesCalendarStart(calendar) {
+function streakReachesCalendarStart(calendar, today) {
+  if (!calendar.size) return false;
   const dates = [...calendar.keys()].sort();
-  let lastActive = -1;
-  for (let i = dates.length - 1; i >= 0; i--) {
-    if (calendar.get(dates[i]) > 0) {
-      lastActive = i;
-      break;
-    }
-  }
-  if (lastActive < 0) return false;
-  for (let i = lastActive; i >= 0; i--) {
-    if (!(calendar.get(dates[i]) > 0)) return false;
+  const end = today ?? dates.at(-1);
+  // Match the displayed streak: today may be empty, but yesterday may not
+  // also be empty. GitHub can pad the end of the week with future dates.
+  const lastActive = calendar.get(end) > 0 ? end : shiftDateKey(end, -1);
+  if (lastActive < dates[0]) return false;
+  for (let day = lastActive; day >= dates[0]; day = shiftDateKey(day, -1)) {
+    if (!(calendar.get(day) > 0)) return false;
   }
   return true;
 }
@@ -523,8 +534,8 @@ function streakReachesCalendarStart(calendar) {
  * than a year would be cut off at ~365 days. While the streak still reaches
  * the oldest loaded day, fetch the year before it and merge it in.
  */
-async function extendCalendarForStreak(gql, login, calendar, { stopAt, maxYears = 30 } = {}) {
-  for (let i = 0; i < maxYears && streakReachesCalendarStart(calendar); i++) {
+async function extendCalendarForStreak(gql, login, calendar, { stopAt, maxYears = 30, today } = {}) {
+  for (let i = 0; i < maxYears && streakReachesCalendarStart(calendar, today); i++) {
     const earliest = [...calendar.keys()].sort()[0];
     const to = new Date(`${earliest}T00:00:00Z`);
     to.setUTCMilliseconds(-1);
@@ -624,6 +635,16 @@ async function resolveTarget(gql, username, env = process.env) {
   return { login: user.login, id: user.id, isViewer: false };
 }
 
+// Calendar arithmetic avoids adding or losing a day across daylight-saving
+// transitions. The returned instant merely needs to lie within the first day.
+function chartStart(now, days, timeZone) {
+  const first = shiftDateKey(toDateKey(now, timeZone), 1 - days);
+  const noon = new Date(`${first}T12:00:00Z`);
+  // East of UTC+12, noon UTC falls on the following local day.
+  if (toDateKey(noon, timeZone) > first) noon.setUTCHours(0);
+  return noon;
+}
+
 /**
  * Main entry: fetch all commit data for the user across contributed repos.
  */
@@ -636,16 +657,17 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
 
   const now = new Date();
   // Chart exactly `days` days, today included
-  const since = new Date(now);
-  since.setDate(since.getDate() - (days - 1));
+  const since = chartStart(now, days, timeZone);
 
   // Also fetch a full year for yearly average calculation
   const yearAgo = new Date(now);
   yearAgo.setFullYear(yearAgo.getFullYear() - 1);
 
   // One extra day so the oldest charted day is complete in any time zone
-  const fetchSince = new Date(days >= 365 ? since : yearAgo);
-  fetchSince.setUTCDate(fetchSince.getUTCDate() - 1);
+  const firstKey = toDateKey(since, timeZone);
+  const yearKey = toDateKey(yearAgo, timeZone);
+  const oldest = firstKey < yearKey ? firstKey : yearKey;
+  const fetchSince = new Date(`${shiftDateKey(oldest, -1)}T00:00:00Z`);
 
   // Fetch contribution calendar (for accurate streak counting)
   const calendar = await getContributionCalendar(gql, login, yearAgo, now);
@@ -654,6 +676,7 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
     { login }
   );
   await extendCalendarForStreak(gql, login, calendar, {
+    today: toDateKey(now, timeZone),
     stopAt: account && account.createdAt ? new Date(account.createdAt) : undefined,
   });
   console.log(`Contribution calendar: ${calendar.size} days loaded`);
@@ -714,6 +737,7 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
 
 module.exports = {
   fetchAllCommitData,
+  chartStart,
   extendCalendarForStreak,
   streakReachesCalendarStart,
   withRetry,

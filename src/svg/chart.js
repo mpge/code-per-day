@@ -11,6 +11,14 @@ function formatNum(n, prefix = true) {
   return n >= 0 ? `+${abs}` : `-${abs}`;
 }
 
+// Space labels across the full period, including both endpoints.
+function dateTicks(length) {
+  if (length < 2) return new Set([0]);
+  const intervals = Math.min(6, length - 1);
+  return new Set(Array.from({ length: intervals + 1 },
+    (_, i) => Math.round(i * (length - 1) / intervals)));
+}
+
 /**
  * Format a short date label from YYYY-MM-DD.
  */
@@ -62,13 +70,15 @@ function renderBarChart(data, theme, opts) {
 
   const maxVal = computeScaleCeiling(data);
 
-  const barGap = 2;
-  const barWidth = Math.max(2, (chartW - barGap * data.length) / data.length);
+  const slot = chartW / data.length;
+  const barGap = Math.min(2, slot / 4);
+  const barWidth = slot - barGap;
   const midY = chartY + chartH / 2;
   const halfH = chartH / 2 - 10;
 
   let bars = "";
   let labels = "";
+  const ticks = dateTicks(data.length);
 
   // Grid lines
   const gridLines = 4;
@@ -90,7 +100,7 @@ function renderBarChart(data, theme, opts) {
   // Bars
   for (let i = 0; i < data.length; i++) {
     const d = data[i];
-    const x = chartX + i * (barWidth + barGap);
+    const x = chartX + i * slot + barGap / 2;
 
     // Addition bar (goes up from middle)
     if (d.additions > 0) {
@@ -103,7 +113,7 @@ function renderBarChart(data, theme, opts) {
       bars += `</rect>`;
       if (isOutlier) {
         // Small triangle marker at top of capped bar
-        const cx = x + barWidth / 2;
+        const cx = Math.max(chartX + 4, Math.min(chartX + chartW - 4, x + barWidth / 2));
         bars += `<polygon points="${cx - 4},${midY - h + 1} ${cx + 4},${midY - h + 1} ${cx},${midY - h - 5}" fill="${theme.additions}" opacity="0.7"/>`;
       }
     }
@@ -118,14 +128,13 @@ function renderBarChart(data, theme, opts) {
       bars += `<title>${d.date}: -${d.deletions.toLocaleString("en-US")} deletions</title>`;
       bars += `</rect>`;
       if (isOutlier) {
-        const cx = x + barWidth / 2;
+        const cx = Math.max(chartX + 4, Math.min(chartX + chartW - 4, x + barWidth / 2));
         bars += `<polygon points="${cx - 4},${midY + h - 1} ${cx + 4},${midY + h - 1} ${cx},${midY + h + 5}" fill="${theme.deletions}" opacity="0.7"/>`;
       }
     }
 
     // Date labels (every ~7 days or so)
-    const labelInterval = Math.max(1, Math.floor(data.length / 6));
-    if (i % labelInterval === 0 || i === data.length - 1) {
+    if (ticks.has(i)) {
       labels += `<text x="${x + barWidth / 2}" y="${chartY + chartH + 16}" fill="${theme.textSecondary}" font-size="10" font-family="'Segoe UI', sans-serif" text-anchor="middle">${formatDateLabel(d.date)}</text>`;
     }
   }
@@ -137,6 +146,8 @@ function renderBarChart(data, theme, opts) {
  * Generate the area chart SVG content.
  */
 function renderAreaChart(data, theme, opts) {
+  // A single sample has no span. Show its two values as one bar instead.
+  if (data.length === 1) return renderBarChart(data, theme, opts);
   const { chartX, chartY, chartW, chartH } = opts;
 
   if (data.length === 0) return "";
@@ -194,9 +205,9 @@ function renderAreaChart(data, theme, opts) {
   svg += `<path d="${delLine}" fill="none" stroke="${theme.deletions}" stroke-width="2"/>`;
 
   // Date labels
-  const labelInterval = Math.max(1, Math.floor(data.length / 6));
+  const ticks = dateTicks(data.length);
   for (let i = 0; i < data.length; i++) {
-    if (i % labelInterval === 0 || i === data.length - 1) {
+    if (ticks.has(i)) {
       const x = chartX + i * step;
       svg += `<text x="${x}" y="${chartY + chartH + 16}" fill="${theme.textSecondary}" font-size="10" font-family="'Segoe UI', sans-serif" text-anchor="middle">${formatDateLabel(data[i].date)}</text>`;
     }
@@ -205,4 +216,4 @@ function renderAreaChart(data, theme, opts) {
   return svg;
 }
 
-module.exports = { renderBarChart, renderAreaChart, formatNum, formatDateLabel };
+module.exports = { dateTicks, renderBarChart, renderAreaChart, formatNum, formatDateLabel };
