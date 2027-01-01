@@ -345,6 +345,12 @@ async function run() {
   activity.delete("2026-12-31");
   activity.set("2027-01-01", 1);
   assert.strictEqual(processData([], end, end, end, activity).stats.streak, 1);
+  // 8 pm on January 1 in Toronto is already January 2 in UTC. The day is not
+  // over yet where the user is, so the streak is still alive.
+  const evening = new Date("2027-01-02T01:00:00Z");
+  const quiet = new Map([["2026-12-30", 1], ["2026-12-31", 1], ["2027-01-01", 0], ["2027-01-02", 0]]);
+  assert.strictEqual(processData([], evening, evening, evening, quiet, "America/Toronto").stats.streak, 2);
+  assert.strictEqual(processData([], evening, evening, evening, quiet).stats.streak, 0);
   const { parsePeriod } = require("./index");
   assert.strictEqual(parsePeriod(""), 30);
   assert.strictEqual(parsePeriod(" 730 "), 730);

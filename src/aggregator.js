@@ -169,7 +169,7 @@ function processData(commits, since, now, yearAgo, calendar, timeZone = "UTC") {
   const dayMap = aggregateByDay(commits, timeZone);
   const chartData = fillDays(dayMap, since, now, timeZone);
   const allData = fillDays(dayMap, yearAgo, now, timeZone);
-  const stats = calculateStats(chartData, allData, calendar, toDateKey(now));
+  const stats = calculateStats(chartData, allData, calendar, toDateKey(now, timeZone));
   return { chartData, stats };
 }
 

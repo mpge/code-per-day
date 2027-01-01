@@ -676,7 +676,7 @@ async function fetchAllCommitData(token, username, days, { timeZone = "UTC", gql
     { login }
   );
   await extendCalendarForStreak(gql, login, calendar, {
-    today: toDateKey(now),
+    today: toDateKey(now, timeZone),
     stopAt: account && account.createdAt ? new Date(account.createdAt) : undefined,
   });
   console.log(`Contribution calendar: ${calendar.size} days loaded`);
